@@ -10,42 +10,24 @@ interface Shockwave {
   alpha: number;
 }
 
-export interface BurstOptions {
-  squaresOnly?: boolean;
-  speedScale?: number;
-  bigBurst?: boolean;
-  palette?: string[];
-}
-
 interface ParticleCanvasProps {
   isLowPerfMode?: boolean;
-  className?: string;
   onRef: (ref: {
-    spawnBurst: (x: number, y: number, color: string, count?: number, isRainbow?: boolean, options?: BurstOptions) => void;
+    spawnBurst: (x: number, y: number, color: string, count?: number, isRainbow?: boolean) => void;
     spawnConfetti: (color: string) => void;
   }) => void;
 }
 
 const RAINBOW_PARTICLE_COLORS = [
-  "#fde047", // Parlak Sarı
-  "#fef08a", // Altın Işıltı
   "#ff841f", // Canlı Turuncu
+  "#ff8eaf", // Açık Pembe (korundu)
   "#3b66cf", // Zengin Lacivert
-  "#6ee7b7", // Açık Mint Yeşili
+  "#9c4eed", // Zengin Mor
   "#26c25e", // Zengin Yeşil
-  "#ffffff", // Saf Işık
+  "#ffc719", // Parlak Sarı
 ];
 
-const BIG_BURST_PALETTE = [
-  "#fde047", // Parlak Sarı
-  "#fef08a", // Parlak Altın
-  "#6ee7b7", // Açık Mint Yeşili
-  "#a7f3d0", // Parlak Mint
-  "#ffffff", // Beyaz Işık
-  "#facc15", // Enerji Sarısı
-];
-
-export default function ParticleCanvas({ onRef, isLowPerfMode, className }: ParticleCanvasProps) {
+export default function ParticleCanvas({ onRef, isLowPerfMode }: ParticleCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const particlesRef = useRef<Particle[]>([]);
   const shockwavesRef = useRef<Shockwave[]>([]);
@@ -78,42 +60,29 @@ export default function ParticleCanvas({ onRef, isLowPerfMode, className }: Part
       return;
     }
 
-    let animationId = 0;
-
-    let dpr = 1;
-    let cssWidth = 0;
-    let cssHeight = 0;
+    let animationId: number;
 
     const resizeCanvas = () => {
-      dpr = Math.min(window.devicePixelRatio || 1, 2.5);
       const parent = canvas.parentElement;
-      const w = parent ? parent.clientWidth : window.innerWidth;
-      const h = parent ? parent.clientHeight : window.innerHeight;
-      if (w <= 0 || h <= 0) return;
-      cssWidth = w;
-      cssHeight = h;
-      canvas.width = Math.floor(w * dpr);
-      canvas.height = Math.floor(h * dpr);
-      canvas.style.width = `${w}px`;
-      canvas.style.height = `${h}px`;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (parent) {
+        canvas.width = parent.clientWidth;
+        canvas.height = parent.clientHeight;
+      } else {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+      }
     };
 
     resizeCanvas();
     window.addEventListener("resize", resizeCanvas);
-    let resizeObserver: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined" && canvas.parentElement) {
-      resizeObserver = new ResizeObserver(resizeCanvas);
-      resizeObserver.observe(canvas.parentElement);
-    }
 
     const isMobile = typeof window !== "undefined" && (window.innerWidth < 640 || (navigator && navigator.maxTouchPoints > 1));
-    const maxAmbient = isMobile ? 0 : 18;
+    const maxAmbient = isMobile ? 0 : 25; // Disable idle background particles on mobile to conserve 100% of GPU resources
 
     // Initial ambient particles
     const particles = particlesRef.current;
     for (let i = 0; i < maxAmbient; i++) {
-      particles.push(createAmbientParticle(cssWidth || canvas.width, cssHeight || canvas.height));
+      particles.push(createAmbientParticle(canvas.width, canvas.height));
     }
 
     function createAmbientParticle(w: number, h: number): Particle {
@@ -121,14 +90,13 @@ export default function ParticleCanvas({ onRef, isLowPerfMode, className }: Part
         id: Math.random().toString(),
         x: Math.random() * w,
         y: Math.random() * h,
-        vx: (Math.random() - 0.5) * 0.35,
-        vy: -0.18 - Math.random() * 0.35,
-        color: `rgba(167, 243, 208, ${0.06 + Math.random() * 0.09})`,
-        size: 2 + Math.random() * 4.5,
-        alpha: 0.1 + Math.random() * 0.25,
+        vx: (Math.random() - 0.5) * 0.4,
+        vy: -0.2 - Math.random() * 0.4,
+        color: `rgba(139, 92, 246, ${0.05 + Math.random() * 0.1})`, // soft violet
+        size: 2 + Math.random() * 6,
+        alpha: 0.1 + Math.random() * 0.3,
         life: 0,
         maxLife: 1, // infinite respawn flag
-        isSquare: true,
       };
     }
 
@@ -137,25 +105,27 @@ export default function ParticleCanvas({ onRef, isLowPerfMode, className }: Part
 
     const animate = (currentTime: number = performance.now()) => {
       const elapsed = currentTime - lastTime;
+      // Guarantee non-negative delta and handle frame normalization cleanly (60fps baseline, 120fps smooth support)
       const delta = Math.max(0.05, Math.min(isNaN(elapsed) || elapsed < 0 ? 1.0 : elapsed / 16.667, 2.0));
       lastTime = currentTime;
 
       const parts = particlesRef.current;
       const waves = shockwavesRef.current;
-
+      
+      // If there are no particles or shockwaves, stop drawing entirely to save battery and performance
       if (parts.length === 0 && waves.length === 0) {
         isAnimating = false;
-        ctx.clearRect(0, 0, cssWidth || canvas.width, cssHeight || canvas.height);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
         return;
       }
 
-      ctx.clearRect(0, 0, cssWidth || canvas.width, cssHeight || canvas.height);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      // 1. Draw Shockwaves
+      // 1. Draw Shockwaves (satisfying blast rings expanding outward)
       for (let i = waves.length - 1; i >= 0; i--) {
         const w = waves[i];
-        w.radius = Math.max(0, w.radius + (w.maxRadius - w.radius) * 0.16 * delta);
-        w.alpha -= 0.045 * delta;
+        w.radius = Math.max(0, w.radius + (w.maxRadius - w.radius) * 0.14 * delta);
+        w.alpha -= 0.038 * delta;
 
         if (w.alpha <= 0 || w.radius >= w.maxRadius - 1) {
           waves.splice(i, 1);
@@ -168,19 +138,20 @@ export default function ParticleCanvas({ onRef, isLowPerfMode, className }: Part
         ctx.save();
         ctx.globalAlpha = Math.max(0, Math.min(1, w.alpha));
         ctx.strokeStyle = w.color;
-        ctx.lineWidth = 3.2;
+        ctx.lineWidth = 4;
         if (!isMobile) {
           ctx.shadowColor = w.color;
-          ctx.shadowBlur = 14;
+          ctx.shadowBlur = 18;
         }
         ctx.beginPath();
         ctx.arc(w.x, w.y, safeRadius, 0, Math.PI * 2);
         ctx.stroke();
 
+        // Inner white energy ring
         if (safeRadius > 10) {
-          ctx.globalAlpha = Math.max(0, Math.min(1, w.alpha * 0.72));
-          ctx.strokeStyle = "#fef9c3";
-          ctx.lineWidth = 1.5;
+          ctx.globalAlpha = Math.max(0, Math.min(1, w.alpha * 0.8));
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 1.8;
           ctx.beginPath();
           ctx.arc(w.x, w.y, Math.max(0, safeRadius * 0.72), 0, Math.PI * 2);
           ctx.stroke();
@@ -189,86 +160,81 @@ export default function ParticleCanvas({ onRef, isLowPerfMode, className }: Part
         ctx.restore();
       }
 
-      // 2. Draw Particles (varied square particles that shrink naturally & decay brightness)
+      // 2. Draw Particles (glowing chunks, crystal gems, and spark stars)
       for (let i = parts.length - 1; i >= 0; i--) {
         const p = parts[i];
 
+        // Update physics with delta time
         p.x += p.vx * delta;
         p.y += p.vy * delta;
         if (p.rotation !== undefined && p.rotationSpeed !== undefined) {
           p.rotation += p.rotationSpeed * delta;
         }
 
-        let sizeScale = 1;
-
+        // Apply slight gravity to burst particles
         if (p.maxLife > 1) {
-          p.vy += 0.11 * delta;
-          p.vx *= Math.pow(0.955, delta);
-          p.vy *= Math.pow(0.975, delta);
+          p.vy += 0.13 * delta; // gravity
+          p.vx *= Math.pow(0.965, delta); // air resistance
           p.life -= delta;
+          p.alpha = Math.max(0, Math.min(1, p.life / p.maxLife));
 
           if (p.life <= 0) {
             parts.splice(i, 1);
             continue;
           }
-
-          const lifeRatio = Math.max(0, Math.min(1, p.life / p.maxLife));
-          // Brightness decays smoothly and particle naturally shrinks as it disappears
-          p.alpha = Math.pow(lifeRatio, 1.25);
-          sizeScale = 0.18 + 0.82 * Math.pow(lifeRatio, 0.65);
         } else {
-          const boundW = cssWidth || canvas.width;
-          const boundH = cssHeight || canvas.height;
+          // Ambient particles wrap and fade
           if (p.y < -20) {
-            p.y = boundH + 20;
-            p.x = Math.random() * boundW;
+            p.y = canvas.height + 20;
+            p.x = Math.random() * canvas.width;
           }
-          if (p.x < -20 || p.x > boundW + 20) {
-            p.x = Math.random() * boundW;
+          if (p.x < -20 || p.x > canvas.width + 20) {
+            p.x = Math.random() * canvas.width;
           }
         }
 
-        const safeSize = Math.max(0, p.size * sizeScale);
-        if (safeSize <= 0.2) continue;
-
+        // Draw particle
         ctx.save();
         ctx.globalAlpha = Math.max(0, Math.min(1, p.alpha));
         ctx.fillStyle = p.color;
 
+        // Shadow glow effect for satisfying neon explosions
         if (p.maxLife > 1 && !isMobile) {
           ctx.shadowColor = p.color;
-          ctx.shadowBlur = 10;
+          ctx.shadowBlur = 14;
         }
+
+        const safeSize = Math.max(0, p.size);
 
         if (p.isSquare) {
           ctx.translate(p.x, p.y);
           if (p.rotation !== undefined) {
             ctx.rotate(p.rotation);
           }
-          const half = safeSize / 2;
-          ctx.fillRect(-half, -half, safeSize, safeSize);
-          // Crisp luminous inner specular highlight for depth & energy
-          if (p.maxLife > 1 && safeSize >= 2.5) {
-            ctx.fillStyle = "rgba(255, 255, 255, 0.42)";
-            ctx.fillRect(-half + safeSize * 0.15, -half + safeSize * 0.15, safeSize * 0.35, safeSize * 0.35);
-          }
+          ctx.fillRect(-safeSize / 2, -safeSize / 2, safeSize, safeSize);
+          // Highlight border
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.75)";
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(-safeSize / 2, -safeSize / 2, safeSize, safeSize);
         } else {
+          // Sparkling 4-point diamond star
           ctx.translate(p.x, p.y);
           if (p.rotation !== undefined) {
             ctx.rotate(p.rotation);
           }
           const s = safeSize;
           ctx.beginPath();
-          ctx.moveTo(0, -s * 1.45);
-          ctx.quadraticCurveTo(0, 0, s * 1.45, 0);
-          ctx.quadraticCurveTo(0, 0, 0, s * 1.45);
-          ctx.quadraticCurveTo(0, 0, -s * 1.45, 0);
-          ctx.quadraticCurveTo(0, 0, 0, -s * 1.45);
+          ctx.moveTo(0, -s * 1.5);
+          ctx.quadraticCurveTo(0, 0, s * 1.5, 0);
+          ctx.quadraticCurveTo(0, 0, 0, s * 1.5);
+          ctx.quadraticCurveTo(0, 0, -s * 1.5, 0);
+          ctx.quadraticCurveTo(0, 0, 0, -s * 1.5);
           ctx.fill();
 
+          // White center glint
           ctx.fillStyle = "#ffffff";
           ctx.beginPath();
-          ctx.arc(0, 0, Math.max(0, s * 0.4), 0, Math.PI * 2);
+          ctx.arc(0, 0, Math.max(0, s * 0.45), 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.restore();
@@ -285,87 +251,48 @@ export default function ParticleCanvas({ onRef, isLowPerfMode, className }: Part
       }
     };
 
-    const spawnBurst = (
-      x: number,
-      y: number,
-      color: string,
-      count?: number,
-      isRainbow?: boolean,
-      options?: BurstOptions
-    ) => {
+    const spawnBurst = (x: number, y: number, color: string, count?: number, isRainbow?: boolean) => {
       const parts = particlesRef.current;
       const waves = shockwavesRef.current;
-
-      let finalCount = count !== undefined ? count : 16;
+      
+      let finalCount = count !== undefined ? count : 20;
       if (isMobile) {
-        finalCount = Math.max(4, Math.ceil(finalCount * 0.55));
+        finalCount = Math.max(3, Math.ceil(finalCount * 0.45)); // Scale down count by 55% on mobile to keep 60 FPS
       }
 
-      // Cap total active burst particles so mobile stays locked at 60 FPS
-      if (parts.length > 260) {
-        parts.splice(0, parts.length - 200);
-      }
-
-      const speedScale = options?.speedScale ?? 1;
-      const activePalette = options?.palette
-        ? options.palette
-        : options?.bigBurst
-        ? BIG_BURST_PALETTE
-        : isRainbow
-        ? RAINBOW_PARTICLE_COLORS
-        : [color, "#fde047", "#fef08a", "#ffffff"];
-
-      // Shockwave ring
+      // Add shockwave ripple
       waves.push({
         x,
         y,
-        radius: 3,
-        maxRadius: (isMobile ? 46 : 72) * (options?.bigBurst ? 1.25 : 1),
-        color: options?.bigBurst ? "#a7f3d0" : "#fde047",
-        alpha: options?.bigBurst ? 0.82 : 0.65,
+        radius: 4,
+        maxRadius: isMobile ? 50 : 80,
+        color: isRainbow ? RAINBOW_PARTICLE_COLORS[Math.floor(Math.random() * RAINBOW_PARTICLE_COLORS.length)] : color,
+        alpha: 0.9,
       });
 
       for (let i = 0; i < finalCount; i++) {
-        // Distribute angles evenly + random jitter so particles scatter across all directions cleanly
-        const baseAngle = (i / finalCount) * Math.PI * 2;
-        const angle = baseAngle + (Math.random() - 0.5) * 0.65;
-
-        // Varied travel distances and speeds (fast outer burst + lingering inner squares)
-        const tier = i % 3;
-        const baseSpeed =
-          tier === 0
-            ? 4.6 + Math.random() * 3.4 // fast far-reaching squares
-            : tier === 1
-            ? 2.6 + Math.random() * 2.4 // medium squares
-            : 1.4 + Math.random() * 1.6; // close bright sparks
-        const speed = baseSpeed * speedScale;
-
-        const maxLife = 24 + Math.random() * 20;
-        const isSquare = options?.squaresOnly ? true : i % 5 !== 4; // 80%+ crisp squares of varied sizes
-        const pColor = activePalette[i % activePalette.length];
-
-        // Varied sizes of square particles (3px micro -> 6px mid -> 10px chunky)
-        const squareSize =
-          tier === 0
-            ? 3.5 + Math.random() * 2.2
-            : tier === 1
-            ? 5.5 + Math.random() * 3.0
-            : 8.0 + Math.random() * 3.5;
-
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 2.0 + Math.random() * 5.0;
+        const maxLife = 35 + Math.random() * 25;
+        const isSquare = Math.random() < 0.6; // 60% squares, 40% sparks
+        const pColor = isRainbow
+          ? RAINBOW_PARTICLE_COLORS[i % RAINBOW_PARTICLE_COLORS.length]
+          : color;
+        
         parts.push({
           id: Math.random().toString(),
           x,
           y,
           vx: Math.cos(angle) * speed,
-          vy: Math.sin(angle) * speed - 0.65,
+          vy: Math.sin(angle) * speed - 1.2, // slightly upward gravity bias
           color: pColor,
-          size: isSquare ? squareSize : 2.5 + Math.random() * 2.5,
+          size: isSquare ? 5 + Math.random() * 6 : 3 + Math.random() * 4,
           alpha: 1,
           life: maxLife,
           maxLife,
           isSquare,
           rotation: Math.random() * Math.PI * 2,
-          rotationSpeed: (Math.random() - 0.5) * 0.22,
+          rotationSpeed: (Math.random() - 0.5) * 0.15,
         });
       }
       ensureAnimating();
@@ -374,39 +301,41 @@ export default function ParticleCanvas({ onRef, isLowPerfMode, className }: Part
     const spawnConfetti = (color: string) => {
       if (!canvas) return;
       const parts = particlesRef.current;
-      const w = cssWidth || canvas.width;
-      const h = cssHeight || canvas.height;
-      const finalCount = isMobile ? 10 : 24;
-
+      const w = canvas.width;
+      const finalCount = isMobile ? 12 : 30;
+      
+      // Spawn confetti from left and right edges
       for (let i = 0; i < finalCount; i++) {
+        // Left side shooting right
         parts.push({
           id: Math.random().toString(),
           x: 0,
-          y: h * 0.28 + Math.random() * 140,
-          vx: 4 + Math.random() * 6.5,
-          vy: -3 - Math.random() * 5.5,
+          y: canvas.height * 0.3 + Math.random() * 150,
+          vx: 4 + Math.random() * 7,
+          vy: -3 - Math.random() * 6,
           color,
-          size: 5 + Math.random() * 6,
+          size: 5 + Math.random() * 7,
           alpha: 1,
-          life: 75,
-          maxLife: 75,
-          isSquare: true,
+          life: 90,
+          maxLife: 90,
+          isSquare: Math.random() < 0.7,
           rotation: Math.random() * Math.PI * 2,
           rotationSpeed: (Math.random() - 0.5) * 0.2,
         });
 
+        // Right side shooting left
         parts.push({
           id: Math.random().toString(),
           x: w,
-          y: h * 0.28 + Math.random() * 140,
-          vx: -4 - Math.random() * 6.5,
-          vy: -3 - Math.random() * 5.5,
+          y: canvas.height * 0.3 + Math.random() * 150,
+          vx: -4 - Math.random() * 7,
+          vy: -3 - Math.random() * 6,
           color,
-          size: 5 + Math.random() * 6,
+          size: 5 + Math.random() * 7,
           alpha: 1,
-          life: 75,
-          maxLife: 75,
-          isSquare: true,
+          life: 90,
+          maxLife: 90,
+          isSquare: Math.random() < 0.7,
           rotation: Math.random() * Math.PI * 2,
           rotationSpeed: (Math.random() - 0.5) * 0.2,
         });
@@ -414,17 +343,16 @@ export default function ParticleCanvas({ onRef, isLowPerfMode, className }: Part
       ensureAnimating();
     };
 
+    // Pass the methods up to parent
     onRefSaved.current({ spawnBurst, spawnConfetti });
 
+    // Start animating if we have initial ambient particles
     if (maxAmbient > 0) {
       ensureAnimating();
     }
 
     return () => {
       window.removeEventListener("resize", resizeCanvas);
-      if (resizeObserver) {
-        resizeObserver.disconnect();
-      }
       cancelAnimationFrame(animationId);
     };
   }, [isLowPerfMode]);
@@ -433,7 +361,7 @@ export default function ParticleCanvas({ onRef, isLowPerfMode, className }: Part
     <canvas
       id="particle-canvas"
       ref={canvasRef}
-      className={className || "absolute inset-0 w-full h-full pointer-events-none z-[38]"}
+      className="absolute inset-0 w-full h-full pointer-events-none z-0"
     />
   );
 }
